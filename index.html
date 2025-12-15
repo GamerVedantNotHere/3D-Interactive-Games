@@ -6,12 +6,28 @@
     <title>3D Hand Mirror System</title>
     <style>
         body { 
-            margin: 0; overflow: hidden; background-color: #000; 
-            font-family: 'Segoe UI', sans-serif; touch-action: none; 
-            width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center;
+            margin: 0; 
+            padding: 0;
+            overflow: hidden; 
+            background-color: #000; 
+            font-family: 'Segoe UI', sans-serif; 
+            touch-action: none; 
+            width: 100vw; 
+            height: 100vh; 
+            position: relative;
         }
-        canvas { position: absolute; top: 0; left: 0; z-index: 1; }
-        video { display: none; transform: scaleX(-1); } 
+
+        /* --- FORCE CENTER FIX --- */
+        canvas { 
+            position: absolute; 
+            top: 50%; 
+            left: 50%; 
+            transform: translate(-50%, -50%); /* Locks center anchor */
+            z-index: 1; 
+            display: block;
+        }
+
+        video { display: none; } /* Hidden */
         
         #ui-layer {
             position: absolute; bottom: 0; left: 0; width: 100%; height: 100%;
@@ -28,7 +44,6 @@
             color: white;
             text-align: center;
             margin-bottom: 10px;
-            transition: all 0.3s ease;
         }
 
         #status {
@@ -101,26 +116,26 @@
         let currentShape = 'cloud';
         let targetColor = new THREE.Color(0xffffff);
         
-        // NEW STATE: HAND MIRROR MODE
+        // HAND MODE VARS
         let isHandMode = false;
-        let lastToggleTime = 0; // Cooldown to prevent rapid toggling
+        let lastToggleTime = 0; 
         let handLandmarksCache = null;
 
-        // BONE CONNECTIONS (MediaPipe Indicies)
+        // BONE MAP
         const BONES = [
-            [0,1],[1,2],[2,3],[3,4], // Thumb
-            [0,5],[5,6],[6,7],[7,8], // Index
-            [0,9],[9,10],[10,11],[11,12], // Middle
-            [0,13],[13,14],[14,15],[15,16], // Ring
-            [0,17],[17,18],[18,19],[19,20], // Pinky
-            [5,9],[9,13],[13,17] // Palm Base
+            [0,1],[1,2],[2,3],[3,4], [0,5],[5,6],[6,7],[7,8], 
+            [0,9],[9,10],[10,11],[11,12], [0,13],[13,14],[14,15],[15,16], 
+            [0,17],[17,18],[18,19],[19,20], [5,9],[9,13],[13,17]
         ];
 
         function initThree() {
             scene = new THREE.Scene();
             scene.fog = new THREE.FogExp2(0x000000, 0.025);
+            
+            // Camera setup
             camera = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.1, 100);
-            camera.position.z = 22; 
+            camera.position.set(0, 0, 22);
+            camera.lookAt(0, 0, 0); // FORCE LOOK AT CENTER
 
             renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
             renderer.setSize(window.innerWidth, window.innerHeight);
@@ -138,11 +153,14 @@
             const colors = new Float32Array(PARTICLE_COUNT * 3);
 
             for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // FORCE SPAWN CENTER (0,0,0) with spread
                 const x = (Math.random() - 0.5) * 12;
                 const y = (Math.random() - 0.5) * 12;
                 const z = (Math.random() - 0.5) * 12;
+                
                 positions[i * 3] = x; positions[i * 3 + 1] = y; positions[i * 3 + 2] = z;
                 colors[i * 3] = 1; colors[i * 3 + 1] = 1; colors[i * 3 + 2] = 1;
+                
                 currentPositions.push(new THREE.Vector3(x, y, z));
                 targetPositions.push(new THREE.Vector3(x, y, z));
             }
@@ -165,11 +183,10 @@
             
             if (isHandMode) {
                 status.innerText = "🖐️ MIRROR MODE";
-                targetColor.setHex(0x00ffcc); // Cyan for digital hand
+                targetColor.setHex(0x00ffcc);
                 return;
             }
 
-            // Normal Shape Generation
             for(let i=0; i<PARTICLE_COUNT; i++) {
                 let x,y,z;
                 if (type === 'heart') {
@@ -218,38 +235,31 @@
             status.style.color = "#" + targetColor.getHexString();
         }
 
-        // --- DYNAMIC HAND GENERATION ---
         function updateHandParticles(landmarks) {
-            // If we are in Hand Mode, we update targetPositions EVERY FRAME based on landmarks
             let pIndex = 0;
-            const sensitivity = 25;
+            const isMobile = window.innerWidth < window.innerHeight;
+            // CENTER FIX: Adjust Sensitivity based on screen shape
+            const sensitivityX = isMobile ? 18 : 25; 
 
-            // Loop through bones to draw lines
             BONES.forEach(bone => {
                 const p1 = landmarks[bone[0]];
                 const p2 = landmarks[bone[1]];
                 
-                // Convert MediaPipe to 3D World
-                const v1 = new THREE.Vector3((0.5-p1.x)*sensitivity, (0.5-p1.y)*20, -p1.z*20);
-                const v2 = new THREE.Vector3((0.5-p2.x)*sensitivity, (0.5-p2.y)*20, -p2.z*20);
+                // MATH FIX: (0.5 - p.x) centers it. 
+                const v1 = new THREE.Vector3((0.5-p1.x)*sensitivityX, (0.5-p1.y)*20, -p1.z*20);
+                const v2 = new THREE.Vector3((0.5-p2.x)*sensitivityX, (0.5-p2.y)*20, -p2.z*20);
                 
-                // Distribute ~80 particles per bone segment
                 const particlesPerBone = Math.floor(PARTICLE_COUNT / BONES.length);
-                
                 for(let j=0; j<particlesPerBone; j++) {
                     if(pIndex >= PARTICLE_COUNT) break;
-                    
-                    const alpha = j / particlesPerBone; // Interpolation 0 to 1
-                    // Lerp between joint 1 and joint 2
+                    const alpha = j / particlesPerBone;
                     targetPositions[pIndex].x = v1.x * (1-alpha) + v2.x * alpha;
                     targetPositions[pIndex].y = v1.y * (1-alpha) + v2.y * alpha;
                     targetPositions[pIndex].z = v1.z * (1-alpha) + v2.z * alpha;
-                    
-                    // Add slight jitter for "energy" look
+                    // Jitter
                     targetPositions[pIndex].x += (Math.random()-0.5)*0.2;
                     targetPositions[pIndex].y += (Math.random()-0.5)*0.2;
                     targetPositions[pIndex].z += (Math.random()-0.5)*0.2;
-                    
                     pIndex++;
                 }
             });
@@ -260,17 +270,12 @@
             const positions = geometry.attributes.position.array;
             const colors = geometry.attributes.color.array;
 
-            // If in Hand Mode, we update targets continuously from cache
-            if(isHandMode && handLandmarksCache) {
-                updateHandParticles(handLandmarksCache);
-            }
+            if(isHandMode && handLandmarksCache) updateHandParticles(handLandmarksCache);
 
-            // Global Rotation (Idle)
             if(!isHandMode) {
                 particles.rotation.x += (handRotation.x - particles.rotation.x) * 0.1;
                 particles.rotation.z += (handRotation.z - particles.rotation.z) * 0.1;
             } else {
-                // In hand mode, rotation is handled by the raw coordinates
                 particles.rotation.set(0,0,0);
             }
             particles.rotation.y += 0.002;
@@ -278,30 +283,19 @@
             for (let i = 0; i < PARTICLE_COUNT; i++) {
                 const cur = currentPositions[i];
                 const tar = targetPositions[i];
-
-                // 1. Move
-                // If in Hand Mode, move FAST (snap to fingers). Else move smooth.
                 const speed = isHandMode ? 0.25 : 0.08;
                 cur.lerp(tar, speed);
 
-                // 2. Transform
-                let finalX = cur.x;
-                let finalY = cur.y;
-                let finalZ = cur.z;
+                let finalX = cur.x; let finalY = cur.y; let finalZ = cur.z;
 
-                // Apply Hand Position Offset ONLY if NOT in Hand Mode
-                // (In Hand Mode, the coordinates already include position)
                 if (!isHandMode) {
                     finalX = (cur.x * handScale) + handPos.x;
                     finalY = (cur.y * handScale) + handPos.y;
                     finalZ = (cur.z * handScale) + handPos.z;
                 }
 
-                positions[i * 3] = finalX;
-                positions[i * 3 + 1] = finalY;
-                positions[i * 3 + 2] = finalZ;
+                positions[i * 3] = finalX; positions[i * 3 + 1] = finalY; positions[i * 3 + 2] = finalZ;
 
-                // 3. Color
                 colors[i * 3] += (targetColor.r - colors[i * 3]) * 0.05;
                 colors[i * 3 + 1] += (targetColor.g - colors[i * 3 + 1]) * 0.05;
                 colors[i * 3 + 2] += (targetColor.b - colors[i * 3 + 2]) * 0.05;
@@ -317,45 +311,36 @@
 
             if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
                 const lm = results.multiHandLandmarks[0];
-                handLandmarksCache = lm; // Store for animation loop
+                handLandmarksCache = lm; 
 
-                // --- GESTURE DETECTION ---
+                // GESTURES
                 const isUp = (tip, pip) => lm[tip].y < lm[pip].y; 
-                
-                // Count fingers
                 const indexUp = isUp(8, 6);
                 const middleUp = isUp(12, 10);
                 const ringUp = isUp(16, 14);
                 const pinkyUp = isUp(20, 18);
-                const thumbUp = lm[4].x < lm[3].x; // Approx for right hand
-
-                // "PINKY ONLY" GESTURE (Toggle)
-                // Pinky is UP, others are DOWN
                 const isPinkyOnly = pinkyUp && !indexUp && !middleUp && !ringUp;
 
                 const now = Date.now();
-                if (isPinkyOnly && (now - lastToggleTime > 2000)) { // 2 second cooldown
+                if (isPinkyOnly && (now - lastToggleTime > 2000)) {
                     isHandMode = !isHandMode;
                     lastToggleTime = now;
-                    
-                    // Visual Feedback for Toggle
                     const status = document.getElementById('status');
                     status.style.transform = "scale(1.5)";
                     setTimeout(() => status.style.transform = "scale(1)", 200);
-
-                    if(isHandMode) {
-                        updateShape('hand'); // Updates Text/Color only
-                    } else {
-                        updateShape('cloud'); // Reset to default
-                    }
+                    isHandMode ? updateShape('hand') : updateShape('cloud');
                 }
 
-                // --- NORMAL LOGIC (Only runs if NOT in Hand Mode) ---
                 if (!isHandMode) {
-                    // Position Tracking logic from before
                     const wrist = lm[0];
-                    const targetX = (0.5 - wrist.x) * 25;
-                    const targetY = (0.5 - wrist.y) * 20;
+                    const isMobile = window.innerWidth < window.innerHeight;
+                    // FIX: Reduce X sensitivity on Mobile so it doesn't fly to the edge
+                    const sensX = isMobile ? 18 : 30; 
+                    const sensY = 25;
+
+                    const targetX = (0.5 - wrist.x) * sensX;
+                    const targetY = (0.5 - wrist.y) * sensY;
+                    
                     handPos.x += (targetX - handPos.x) * 0.1;
                     handPos.y += (targetY - handPos.y) * 0.1;
                     
@@ -363,13 +348,14 @@
                     const targetZ = (palmSize - 0.1) * 60;
                     handPos.z += (targetZ - handPos.z) * 0.1;
 
-                    // Gestures for shapes
+                    // Rotation
+                    const dx = lm[12].x - wrist.x;
+                    const dy = lm[12].y - wrist.y;
+                    handRotation.z = -Math.atan2(dx, dy) + Math.PI;
+
                     const isRock = indexUp && pinkyUp && !middleUp && !ringUp;
                     let fingers = 0;
-                    if (indexUp) fingers++;
-                    if (middleUp) fingers++;
-                    if (ringUp) fingers++;
-                    if (pinkyUp) fingers++;
+                    if (indexUp) fingers++; if (middleUp) fingers++; if (ringUp) fingers++; if (pinkyUp) fingers++;
 
                     let newShape = currentShape;
                     if (isRock) newShape = 'cube';
